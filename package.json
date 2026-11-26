@@ -1,0 +1,11 @@
+{
+  "name": "wixforlive",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Audio-reactive WiZ lights as a Max for Live device",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check device/node/main.js && python tools/check_patch.py"
+  }
+}

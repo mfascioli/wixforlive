@@ -1,0 +1,12 @@
+{
+  "brightness": { "default": 100, "min": 0, "max": 100, "label": "Brightness" },
+  "reaction": { "default": 100, "min": 0, "max": 200, "label": "Reaction" },
+  "fade": { "default": 250, "min": 20, "max": 2000, "label": "Fade" },
+  "beatFlash": { "default": 35, "min": 0, "max": 100, "label": "Beat flash" },
+  "floor": { "default": 8, "min": 0, "max": 50, "label": "Floor" },
+  "palette": { "default": 0, "min": 0, "max": 2, "label": "Palette" },
+  "bands": { "default": 0, "min": 0, "max": 2, "label": "Bands" },
+  "hue": { "default": 42, "min": 0, "max": 360, "label": "Hue" },
+  "whiteLeds": { "default": 0, "min": 0, "max": 1, "label": "White LEDs" },
+  "on": { "default": 1, "min": 0, "max": 1, "label": "Lights" }
+}

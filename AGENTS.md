@@ -1,0 +1,137 @@
+# AGENTS.md
+
+Project context and standing rules for this repository. Read it before
+editing; it wins when a request and the existing files disagree.
+
+## Scope
+
+A Max for Live device that drives WiZ bulbs from Ableton Live's audio. It is
+the audio sibling of [`mfascioli/wiz-ambilight`](https://github.com/mfascioli/wiz-ambilight):
+same bulbs, same UDP protocol, same color pipeline, but the source is Live
+instead of mpv.
+
+The device is **audio only**. Ableton already owns the sound chain, so there is
+no EQ, no compressor, no gate and no dynamics processing here: the band split
+exists to measure, never to shape. Do not add audio effects, video capture or a
+second player.
+
+## Language
+
+Everything that ships is **English**: README, code comments, status messages,
+commit messages, image labels, filenames. No Spanish identifiers or aliases.
+
+## Architecture
+
+```
+Live track ── plugin~ ── mono sum ── svf~ 250 / 900 / 2500 ── abs~ ── slide~
+                                                                      │
+                                                              snapshot~ 25 Hz
+                                                                      │
+                                                               pack + prepend
+                                                                      │
+                                                              node.script ── UDP 38899 ── bulbs
+                                                                      │
+                                                          route ── controls, status, level
+```
+
+- `plugin~` / `plugout~` keep the audio transparent. Never insert a filter in
+  the audible path.
+- The analysis bands are `svf~` low pass, band pass and high pass. They are
+  measurement taps, not an EQ.
+- `bonk~` supplies the beat. Do not replace it with a spectral-flux chain
+  without a reason: it is one object and it works.
+- All mapping, protocol and persistence live in `device/node/` and are plain
+  Node, so they run under `node --test` without Max.
+- `device/params.json` is the single source of truth for parameter names,
+  ranges and defaults. The patch, the engine and the checker all read it.
+
+## Contracts
+
+- `tools/check_patch.py` must pass: every patch cord points at a real box and
+  outlet, every parameter has a `prepend` box and a control, the `route` box
+  restores every parameter, and `node.script` is fed by `prepend levels` and
+  `prepend beat`.
+- `device/wixforlive.maxpat` is the source of truth for the patch. If you
+  regenerate it, keep the layout close to the committed one and re-run the
+  renderer.
+- `npm test` must stay green. Add a test with every behaviour change; the
+  engine takes an injected client and clock, so no timers or sockets are
+  needed.
+
+## Parameters
+
+| Name | Default | Range | Notes |
+| --- | ---: | ---: | --- |
+| `brightness` | 100 | 0–100 | master dimming |
+| `reaction` | 100 | 0–200 | band drive |
+| `fade` | 250 | 20–2000 ms | release; attack is a quarter |
+| `beatFlash` | 35 | 0–100 | onset flash |
+| `floor` | 8 | 0–50 | silent-band dimming |
+| `palette` | 0 | 0–2 | spectrum, mono, amber |
+| `bands` | 0 | 0–2 | low→high, high→low, global |
+| `hue` | 42 | 0–360 | mono palette |
+| `whiteLeds` | 0 | 0–1 | RGB+CW mapping |
+| `on` | 1 | 0–1 | power the bulbs down |
+
+Renaming a parameter means touching `params.json`, the patch (control id,
+`prepend`, `route` argument) and the tests.
+
+## Audio → light
+
+- `level = clamp((20·log10(linear) + 48) / 48, 0, 1)`, then
+  `drive = min(1, level^1.6 · reaction/100)`.
+- `dimming = (floor + (100 − floor)·drive) · brightness/100`, plus
+  `beatFlash · flash · brightness/100`.
+- `flash` decays with `exp(−dt / 0.12)`.
+- Attacks are fast (`fade/4`) and releases slow (`fade`); a symmetric fade
+  smears transients.
+- Bulbs are sorted by IP. Bulb 1 follows bass, 2 mid, 3 treble, 4 bass again.
+  **Global** uses the loudest band and the mono hue.
+
+## Protocol
+
+- Compact JSON over UDP `38899`, `setPilot` with `r`, `g`, `b`, `dimming`,
+  `state`. One-way: never wait for an ACK in the color path.
+- Resend an unchanged color every 2 s so a lost datagram cannot leave a bulb
+  stuck.
+- Discovery broadcasts `getPilot` to `255.255.255.255` a few times and waits
+  for a quiet period; sort the result by IP.
+- White LEDs follow cB-Sigma/wiz (Apache-2.0): move `min(r, g, b)` to both `c`
+  and `w`, and fold it back for any swatch.
+
+## Files and privacy
+
+- The only file written is `~/Documents/wixforlive.json` (or
+  `WIXFORLIVE_CONFIG`). Write atomically; never write inside the device folder,
+  which Max unpacks to a temporary directory.
+- No telemetry, no HTTP, no DNS, no subprocess, no `eval`. Keep it that way.
+- `device/node/main.js` is the only file that imports `max-api`; it must stay
+  free of logic that the tests need.
+
+## Images
+
+- `assets/device.png` and `assets/patch.png` are generated by
+  `assets/render.py` with Pillow. `patch.png` reads the actual `.maxpat`, so
+  box text and cords cannot drift; `device.png` is a layout mockup.
+- Use the bundled Fira Sans Condensed in `assets/fonts/` (SIL OFL). Do not add
+  a second font set.
+- Never present the images as screenshots of a running Max. They are
+  renderings, and the README says so.
+
+## Git
+
+- Conventional Commits: `feat:`, `fix:`, `docs:`, `chore:`, `release:`.
+  Imperative subject, body explaining what and why, no emoji.
+- Do not commit, tag or push unless the user asks. Report uncommitted changes.
+- Keep `AGENTS.md` current when a rule changes.
+
+## Testing checklist
+
+- `npm test`: engine, color, protocol, discovery and config.
+- `npm run check`: JS syntax plus the patcher contract.
+- `python assets/render.py` after moving a box or changing a label.
+- Manual, once Max is available: load the device on the Master track, scan,
+  confirm the status line, play a kick and check that bulb 1 follows bass while
+  the treble bulb stays dim.
+- No hardware in this environment: never claim a real-bulb or in-Live test that
+  was not run.
