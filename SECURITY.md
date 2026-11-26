@@ -34,6 +34,10 @@ The only match should be none.
 
 - **Discovery:** one UDP broadcast of `{"method":"getPilot","params":{}}` to
   `255.255.255.255:38899`, repeated up to three times, for at most 2.2 s.
+- **Probing:** after discovery, one unicast `getSystemConfig` per bulb for its
+  MAC, model and firmware. While the device runs, a sweep asks each bulb
+  `getPilot` every 15 seconds, with exponential backoff up to two minutes for
+  addresses that do not answer.
 - **Control:** `setPilot` and `setState` datagrams to the IPs that answered
   discovery, or to the addresses in the config file. Nothing else.
 - No HTTP, no DNS, no cloud endpoint, no analytics. The bulbs are addressed by
@@ -44,8 +48,8 @@ The only match should be none.
 ## Files
 
 - Reads and writes `~/Documents/wixforlive.json` (override with
-  `WIXFORLIVE_CONFIG`). The file holds the bulb addresses and the control
-  values; nothing else.
+  `WIXFORLIVE_CONFIG`). The file holds the bulb addresses, the zone assignments
+  and the control values; nothing else.
 - Writes are atomic: a temporary file in the same folder is renamed over the
   target, so a crash cannot leave a half-written config.
 - The device never writes inside its own folder. Max unpacks a device to a

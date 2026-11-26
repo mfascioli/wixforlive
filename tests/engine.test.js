@@ -2,8 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Engine, bandFor, levelFromLinear } = require('../device/node/engine');
+const { Engine, presetFor } = require('../device/node/engine');
 const { bandColor } = require('../device/node/color');
+const { BAND_NAMES } = require('../device/node/bands');
 
 function fakeClient() {
   return {
@@ -25,35 +26,30 @@ function fakeClient() {
 function makeEngine({ bulbs = ['192.168.1.1', '192.168.1.2', '192.168.1.3'] } = {}) {
   const client = fakeClient();
   const engine = new Engine({ client });
-  engine.setBulbs(bulbs.map((ip) => ({ ip })));
+  engine.setBulbs(bulbs.map((bulb) => (typeof bulb === 'string' ? { ip: bulb } : bulb)));
   return { client, engine };
 }
 
-test('linear amplitude becomes a dB level', () => {
-  assert.equal(levelFromLinear(0), 0);
-  assert.equal(levelFromLinear(1), 1);
-  assert.equal(levelFromLinear(-1), 0);
-  assert.equal(levelFromLinear(NaN), 0);
-  assert.ok(Math.abs(levelFromLinear(0.5) - 0.8746) < 0.001);
-  assert.ok(levelFromLinear(0.004) < 0.01);
-});
+function frame(bands = {}, extra = {}) {
+  const levels = Object.fromEntries(BAND_NAMES.map((name) => [name, 0]));
+  return { bands: { ...levels, ...bands }, ...extra };
+}
 
-test('bands follow the bulb order and can be reversed', () => {
-  assert.deepEqual([0, 1, 2, 3].map((index) => bandFor(index, 0)), [
+test('the preset walks bass, mid, high and repeats', () => {
+  assert.deepEqual([0, 1, 2, 3].map((index) => presetFor(index, 0)), [
     'bass',
     'mid',
-    'treble',
+    'high',
     'bass',
   ]);
-  assert.deepEqual([0, 1, 2].map((index) => bandFor(index, 1)), ['treble', 'mid', 'bass']);
-  assert.equal(bandFor(0, 2), null);
+  assert.deepEqual([0, 1, 2].map((index) => presetFor(index, 1)), ['high', 'mid', 'bass']);
 });
 
 test('silence sits on the floor and full level reaches the top', () => {
   const { engine } = makeEngine();
   engine.setParam('floor', 0);
   assert.equal(engine.target(0).dimming, 0);
-  engine.band('bass', 1);
+  engine.setFrame(frame({ bass: 1 }));
   assert.equal(engine.target(0).dimming, 100);
 });
 
@@ -67,7 +63,7 @@ test('reaction scales the response and can mute it', () => {
   const { engine } = makeEngine();
   engine.setParam('floor', 0);
   engine.setParam('reaction', 0);
-  engine.band('bass', 1);
+  engine.setFrame(frame({ bass: 1 }));
   assert.equal(engine.target(0).dimming, 0);
   engine.setParam('reaction', 50);
   assert.equal(engine.target(0).dimming, 50);
@@ -77,38 +73,29 @@ test('brightness scales the whole output', () => {
   const { engine } = makeEngine();
   engine.setParam('floor', 0);
   engine.setParam('brightness', 50);
-  engine.band('bass', 1);
+  engine.setFrame(frame({ bass: 1 }));
   assert.equal(engine.target(0).dimming, 50);
 });
 
-test('a beat adds a flash that decays', () => {
+test('a beat adds a flash on top of the frame', () => {
   const { engine } = makeEngine();
   engine.setParam('floor', 0);
   engine.setParam('brightness', 50);
-  engine.band('bass', 1);
-  const steady = engine.target(0).dimming;
-  engine.beat();
-  assert.equal(engine.target(0).dimming, steady + 17.5);
-  engine.tick(0);
-  engine.tick(120);
-  assert.ok(engine.flash > 0.3 && engine.flash < 0.4);
-  engine.tick(600);
-  engine.tick(1100);
-  engine.tick(1600);
-  assert.equal(engine.flash, 0);
+  engine.setFrame(frame({ bass: 1 }, { beat: 1 }));
+  assert.equal(engine.target(0).dimming, 50 + 17.5);
 });
 
 test('each bulb gets its band color', () => {
   const { engine } = makeEngine();
   assert.deepEqual(engine.target(0).rgb, bandColor(0, 'bass'));
   assert.deepEqual(engine.target(1).rgb, bandColor(0, 'mid'));
-  assert.deepEqual(engine.target(2).rgb, bandColor(0, 'treble'));
+  assert.deepEqual(engine.target(2).rgb, bandColor(0, 'high'));
 });
 
 test('reverse order swaps the outer bands', () => {
   const { engine } = makeEngine();
   engine.setParam('bands', 1);
-  assert.deepEqual(engine.target(0).rgb, bandColor(0, 'treble'));
+  assert.deepEqual(engine.target(0).rgb, bandColor(0, 'high'));
   assert.deepEqual(engine.target(2).rgb, bandColor(0, 'bass'));
 });
 
@@ -116,37 +103,81 @@ test('global mode gives every bulb the loudest band', () => {
   const { engine } = makeEngine();
   engine.setParam('bands', 2);
   engine.setParam('floor', 0);
-  engine.band('mid', 1);
+  engine.setFrame(frame({ mid: 1 }, { level: 1 }));
   assert.equal(engine.target(0).dimming, 100);
-  assert.deepEqual(engine.target(0).rgb, bandColor(1, 'bass', 42));
+  assert.deepEqual(engine.target(0).rgb, bandColor('mono', null, 42));
   assert.deepEqual(engine.target(2).rgb, engine.target(0).rgb);
 });
 
-test('the first tick snaps, later ticks fade in fast and out slowly', () => {
-  const { client, engine } = makeEngine();
-  const last = () => client.calls.filter((call) => call.ip === '192.168.1.1').at(-1);
+test('a zone overrides the preset for one bulb', () => {
+  const { engine } = makeEngine();
   engine.setParam('floor', 0);
-  engine.tick(0);
-  assert.equal(last().dimming, 0);
-  engine.band('bass', 1);
-  engine.tick(100);
-  const rising = last().dimming;
-  assert.ok(rising > 60 && rising < 95, `rising was ${rising}`);
-  engine.band('bass', 0);
-  engine.tick(200);
-  const falling = last().dimming;
-  assert.ok(falling > rising * 0.4, `falling was ${falling}`);
-  assert.ok(falling < rising);
+  assert.equal(engine.setZone(1, 'air'), true);
+  assert.equal(engine.zoneFor(0), 'air');
+  engine.setFrame(frame({ air: 1 }));
+  assert.equal(engine.target(0).dimming, 100);
+  assert.deepEqual(engine.target(0).rgb, bandColor(0, 'air'));
+  assert.equal(engine.target(1).dimming, 0);
 });
 
-test('switching off powers the bulbs down once', () => {
+test('a zone follows the MAC across a new IP', () => {
+  const { engine } = makeEngine({ bulbs: [{ ip: '192.168.1.10', mac: 'aa:bb:cc:dd:ee:ff' }] });
+  engine.setZone(1, 'mid');
+  engine.setBulbs([{ ip: '192.168.1.99', mac: 'aa:bb:cc:dd:ee:ff' }]);
+  assert.equal(engine.zoneFor(0), 'mid');
+});
+
+test('an off zone is never driven', () => {
   const { client, engine } = makeEngine();
+  engine.setZone(2, 'off');
+  engine.setFrame(frame({ bass: 1, mid: 1, high: 1 }));
+  engine.tick(0);
+  assert.equal(client.calls.some((call) => call.ip === '192.168.1.2'), false);
+  assert.equal(client.calls.some((call) => call.ip === '192.168.1.1'), true);
+});
+
+test('an offline bulb is skipped until it answers again', () => {
+  const { client, engine } = makeEngine();
+  engine.setOnline('192.168.1.2', false);
+  engine.tick(0);
+  assert.equal(client.calls.some((call) => call.ip === '192.168.1.2'), false);
+  engine.setOnline('192.168.1.2', true);
+  engine.tick(100);
+  assert.equal(client.calls.some((call) => call.ip === '192.168.1.2'), true);
+});
+
+test('dimming follows the frame, the color glides', () => {
+  const { client, engine } = makeEngine({ bulbs: ['192.168.1.1'] });
+  const last = () => client.calls.filter((call) => call.ip === '192.168.1.1').at(-1);
+  engine.setParam('floor', 0);
+  engine.setFrame(frame({ bass: 1 }));
+  engine.tick(0);
+  assert.equal(last().dimming, 100);
+  engine.setFrame(frame({ bass: 0.5 }));
+  engine.tick(40);
+  const expected = Math.round(Math.pow(0.5, 1.6) * 100);
+  assert.equal(last().dimming, expected);
+
+  engine.setParam('palette', 1);
+  engine.setParam('hue', 120);
+  engine.tick(80);
+  const halfway = last().rgb;
+  assert.notDeepEqual(halfway, bandColor(0, 'bass'));
+  assert.notDeepEqual(halfway, [0, 255, 0]);
+  for (let time = 120; time <= 2000; time += 40) engine.tick(time);
+  assert.deepEqual(last().rgb, [0, 255, 0]);
+});
+
+test('switching off powers the driven bulbs down once', () => {
+  const { client, engine } = makeEngine();
+  engine.setZone(2, 'off');
+  engine.setOnline('192.168.1.3', false);
   engine.setParam('on', 0);
   engine.tick(0);
   engine.tick(100);
   const powers = client.calls.filter((call) => call.kind === 'power');
-  assert.equal(powers.length, 3);
-  assert.ok(powers.every((call) => call.on === false));
+  assert.equal(powers.length, 1);
+  assert.deepEqual(powers[0], { kind: 'power', ip: '192.168.1.1', on: false });
 });
 
 test('white LEDs reach the client', () => {
@@ -165,6 +196,15 @@ test('new bulbs start from their own target', () => {
   assert.equal(engine.smoothed.size, 0);
   engine.tick(100);
   assert.equal(engine.smoothed.size, 1);
+});
+
+test('the zone list fills eight slots and defaults to auto', () => {
+  const { engine } = makeEngine({ bulbs: ['192.168.1.1'] });
+  engine.setZone(1, 'low');
+  assert.deepEqual(engine.zoneList().slice(0, 3), ['low', 'auto', 'auto']);
+  assert.equal(engine.zoneList().length, 8);
+  engine.setZone(1, 'auto');
+  assert.equal(engine.zoneFor(0), 'auto');
 });
 
 test('unknown params are ignored', () => {

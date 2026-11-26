@@ -2,24 +2,28 @@
 """Check the Max for Live patcher against the engine contract.
 
 The patch is the source of truth, but it is easy to break it by hand: a patch
-cord to a missing outlet, a renamed control, a parameter the engine has and the
-device does not. This mirrors tests/test_design.py in mpv-config: a restyle or
-an edit that drifts from the contract fails CI.
+cord to a missing outlet, a renamed control, a band the engine analyses and the
+device does not, a palette that exists in color.js and not in the menu. This
+mirrors tests/test_design.py in mpv-config: an edit that drifts from the
+contract fails here.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PATCH = ROOT / "device" / "wixforlive.maxpat"
 PARAMS = ROOT / "device" / "params.json"
+BANDS = ROOT / "device" / "node" / "bands.js"
+COLOR = ROOT / "device" / "node" / "color.js"
 NODE = ROOT / "device" / "node"
 
-AUDIO_OBJECTS = ("plugin~", "plugout~", "svf~ 250 0.7", "svf~ 900 0.6", "svf~ 2500 0.7", "bonk~", "metro 40")
-CONTROL_MESSAGES = {"levels", "beat", "scan"}
+ZONE_SLOTS = 8
+CONTROL_MESSAGES = {"levels", "beat", "scan", "zone"}
 
 
 def fail(message: str) -> None:
@@ -27,24 +31,58 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def read_bands() -> list[tuple[str, int]]:
+    text = BANDS.read_text(encoding="utf-8")
+    found = re.findall(r"\{\s*name:\s*'([a-z]+)',\s*hz:\s*(\d+)\s*\}", text)
+    if not found:
+        fail("could not read the band list from device/node/bands.js")
+    return [(name, int(hz)) for name, hz in found]
+
+
+def read_palettes() -> list[str]:
+    text = COLOR.read_text(encoding="utf-8")
+    match = re.search(r"PALETTE_NAMES\s*=\s*\[([^\]]+)\]", text)
+    if not match:
+        fail("could not read PALETTE_NAMES from device/node/color.js")
+    return re.findall(r"'([a-z]+)'", match.group(1))
+
+
 def main() -> int:
     patcher = json.loads(PATCH.read_text(encoding="utf-8"))["patcher"]
     params = json.loads(PARAMS.read_text(encoding="utf-8"))
+    bands = read_bands()
+    palettes = read_palettes()
     boxes = {entry["box"]["id"]: entry["box"] for entry in patcher["boxes"]}
     lines = [entry["patchline"] for entry in patcher["lines"]]
-
     texts = [box.get("text", "") for box in boxes.values()]
-    for required in AUDIO_OBJECTS:
+
+    # Audio objects: the six taps have to match bands.js, or the engine reads a
+    # frame whose labels do not mean what the patch measured.
+    for required in ("plugin~", "plugout~", "bonk~", "metro 40"):
         if required not in texts:
             fail(f"missing audio object: {required}")
+    for name, hz in bands:
+        if f"svf~ {hz} 1.2" not in texts:
+            fail(f"missing band tap for {name}: svf~ {hz} 1.2")
+        if f"snap_{name}" not in boxes:
+            fail(f"missing snapshot~ for band {name}")
 
+    pack = next((box for box in boxes.values() if box.get("text", "").startswith("pack ")), None)
+    if pack is None:
+        fail("missing pack")
+    if pack["numinlets"] != len(bands):
+        fail(f"pack has {pack['numinlets']} inlets for {len(bands)} bands")
+
+    # Node for Max.
     if not any(text.startswith("node.script ") for text in texts):
         fail("missing node.script")
     node_box = next(box for box in boxes.values() if box.get("text", "").startswith("node.script "))
     script = node_box["text"].split()[1]
     if not (ROOT / "device" / script).is_file():
         fail(f"node script does not exist: device/{script}")
+    node_id = node_box["id"]
 
+    # Patch cords.
     for line in lines:
         source, outlet = line["source"]
         target, inlet = line["destination"]
@@ -62,6 +100,11 @@ def main() -> int:
         for box in boxes.values()
         if box.get("text", "").startswith("prepend ")
     }
+    selectors = {
+        box["text"].split()[1]
+        for box in boxes.values()
+        if box.get("text", "").startswith("prepend ")
+    }
     route_box = next(
         (box for box in boxes.values() if box.get("text", "").startswith("route ")),
         None,
@@ -72,6 +115,7 @@ def main() -> int:
     if len(routed) != route_box["numoutlets"]:
         fail("route needs one outlet per argument")
 
+    # Every parameter reaches the engine, comes back to a control and has one.
     for name in params:
         if name not in prepends:
             fail(f"parameter {name} has no prepend box")
@@ -79,17 +123,46 @@ def main() -> int:
             fail(f"parameter {name} is not restored by route")
         if f"ctl_{name}" not in boxes:
             fail(f"parameter {name} has no control")
+        control = boxes[f"ctl_{name}"]
+        if control["maxclass"] not in ("live.dial", "live.toggle", "umenu", "live.numbox"):
+            fail(f"ctl_{name} is a {control['maxclass']}")
 
-    for name in CONTROL_MESSAGES - set(params):
-        if name not in prepends:
+    for name in CONTROL_MESSAGES:
+        if name not in selectors:
             fail(f"message {name} has no prepend box")
 
     for name in ("status", "level"):
         if name not in routed:
             fail(f"route is missing {name}")
 
+    # Menus have to offer what the engine can do.
+    palette_menu = boxes["ctl_palette"]
+    if len(palette_menu.get("items", [])) != len(palettes):
+        fail(f"palette menu has {len(palette_menu.get('items', []))} items for {len(palettes)} palettes")
+    bands_menu = boxes["ctl_bands"]
+    if len(bands_menu.get("items", [])) != 3:
+        fail("bands menu needs three modes")
+
+    # Zones: eight slots, each menu feeding a prepend and restored by the route.
+    if "zone" not in routed:
+        fail("route is missing zone")
+    # The menu labels are the capitalised zone names; main.js lowercases them on
+    # the way in and capitalises them on the way out, so the order and the text
+    # have to match exactly or a restored menu would show the wrong item.
+    zone_labels = ["Auto", "Off"] + [name.capitalize() for name, _ in bands] + ["Mix"]
+    for slot in range(1, ZONE_SLOTS + 1):
+        menu_id = f"zone_menu_{slot}"
+        if menu_id not in boxes:
+            fail(f"missing {menu_id}")
+        items = boxes[menu_id].get("items", [])
+        if items != zone_labels:
+            fail(f"{menu_id} items {items} do not match {zone_labels}")
+        if f"zone {slot}" not in prepends:
+            fail(f"missing prepend zone {slot}")
+        if f"set_zone_{slot}" not in boxes:
+            fail(f"missing the restore box for zone {slot}")
+
     # The engine must be fed audio: the pack and the bonk both reach it.
-    node_id = next(key for key, box in boxes.items() if box.get("text", "").startswith("node.script "))
     incoming = [line for line in lines if line["destination"][0] == node_id]
     sources = {boxes[line["source"][0]].get("text", "") for line in incoming}
     for required in ("prepend levels", "prepend beat"):
@@ -103,13 +176,10 @@ def main() -> int:
     ):
         fail("bonk~ does not feed the beat message")
 
-    # Every control the engine restores must exist as a dial, toggle or menu.
-    for name in params:
-        control = boxes[f"ctl_{name}"]
-        if control["maxclass"] not in ("live.dial", "live.toggle", "umenu", "live.numbox"):
-            fail(f"ctl_{name} is a {control['maxclass']}")
-
-    print(f"patch ok: {len(boxes)} boxes, {len(lines)} cords, {len(params)} parameters")
+    print(
+        f"patch ok: {len(boxes)} boxes, {len(lines)} cords, "
+        f"{len(params)} parameters, {len(bands)} bands, {ZONE_SLOTS} zones"
+    )
     return 0
 
 

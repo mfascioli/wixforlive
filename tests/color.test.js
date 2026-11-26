@@ -50,18 +50,31 @@ test('pilot RGB folds the white channels back', () => {
 });
 
 test('the spectrum palette is warm low and cool high', () => {
-  const bass = bandColor(0, 'bass');
-  const treble = bandColor(0, 'treble');
-  assert.ok(bass[0] > bass[2], 'bass leans red');
-  assert.ok(treble[2] > treble[0], 'treble leans blue');
+  const sub = bandColor(0, 'sub');
+  const air = bandColor(0, 'air');
+  assert.ok(sub[0] > sub[2], 'sub leans red');
+  assert.ok(air[2] > air[0], 'air leans blue');
+  assert.notDeepEqual(bandColor(0, 'bass'), bandColor(0, 'high'));
 });
 
 test('mono uses the hue dial', () => {
   assert.deepEqual(bandColor(1, 'bass', 0), [255, 0, 0]);
-  assert.deepEqual(bandColor(1, 'treble', 120), [0, 255, 0]);
+  assert.deepEqual(bandColor(1, 'air', 120), [0, 255, 0]);
+});
+
+test('amber is the same hue on every band', () => {
+  assert.deepEqual(bandColor(2, 'sub'), bandColor(2, 'air'));
+  const amber = bandColor(2, 'mid');
+  assert.ok(amber[0] > 200 && amber[2] < 40);
+});
+
+test('duo puts the complement on the top bands', () => {
+  assert.deepEqual(bandColor(3, 'sub', 0), [255, 0, 0]);
+  assert.deepEqual(bandColor(3, 'air', 0), [0, 255, 255]);
+  assert.notDeepEqual(bandColor(3, 'low', 0), bandColor(3, 'sub', 0));
 });
 
 test('an unknown palette name falls back to spectrum', () => {
   assert.deepEqual(bandColor('nope', 'mid'), bandColor(0, 'mid'));
-  assert.deepEqual(bandColor(99, 'mid'), bandColor(2, 'mid'));
+  assert.deepEqual(bandColor(99, 'mid'), bandColor(3, 'mid'));
 });

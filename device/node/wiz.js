@@ -63,6 +63,45 @@ class UdpTransport {
     });
   }
 
+  // Unicast request: send one message and wait for the first parseable reply
+  // from that address. Discovery does the opposite (one broadcast, collect for
+  // a window); probing needs one answer and a short timeout so a dead bulb
+  // costs one timeout, not the whole scan.
+  request(text, ip, { timeout = 600 } = {}) {
+    return new Promise((resolve) => {
+      let socket;
+      try {
+        socket = this.open();
+      } catch {
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      let timer = null;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        socket.removeListener('message', onMessage);
+        resolve(value);
+      };
+      const onMessage = (data, info) => {
+        if (info.address !== ip) return;
+        const message = parseMessage(data.toString('utf8'));
+        if (message) finish(message);
+      };
+      socket.on('message', onMessage);
+      timer = setTimeout(() => finish(null), timeout);
+      try {
+        socket.send(Buffer.from(text), this.port, ip, (error) => {
+          if (error) finish(null);
+        });
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
   close() {
     if (!this.socket) return;
     try {

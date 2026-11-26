@@ -104,7 +104,7 @@ def pill(draw, box, text, active=True, size=10, width=1):
 
 
 def render_device():
-    width, height = 1080, 470
+    width, height = 1080, 600
     img = Image.new("RGB", (width, height), (16, 17, 19))
     draw = ImageDraw.Draw(img)
 
@@ -121,7 +121,7 @@ def render_device():
     draw.ellipse((width - 56, 50, width - 50, 56), fill=PANEL_TOP)
 
     section(draw, 44, 108, "SIGNAL")
-    chips = ["plugin~", "+~", "svf~", "abs~", "slide~", "snapshot~", "node.script"]
+    chips = ["plugin~", "+~", "svf~ ×6", "abs~", "slide~", "snapshot~", "node.script"]
     x = 44
     for index, text in enumerate(chips):
         w = 132 if text == "node.script" else 108
@@ -131,7 +131,7 @@ def render_device():
         if index < len(chips) - 1:
             label(draw, (x + 8, 140), "›", "regular", 13, AMBER, "mm")
             x += 18
-    label(draw, (44, 162), "mono sum  ·  bass / mid / treble  ·  25 Hz analysis  ·  passthrough untouched",
+    label(draw, (44, 162), "mono sum  ·  6 bands  ·  25 Hz analysis  ·  passthrough untouched",
           "regular", 10, FAINT)
 
     section(draw, 44, 190, "LIGHTS")
@@ -171,13 +171,31 @@ def render_device():
     draw.rounded_rectangle((736, 340, 736 + 204 * 0.38, 352), radius=3, fill=AMBER)
     label(draw, (950, 346), "38", "regular", 10, AMBER, "lm")
 
-    draw.rounded_rectangle((44, 390, width - 44, 428), radius=4, fill=(33, 34, 37), outline=(44, 46, 51), width=1)
-    label(draw, (58, 409), "3 bulbs", "semibold", 11, INK, "lm")
-    label(draw, (120, 409), "·", "regular", 11, FAINT, "lm")
-    label(draw, (134, 409), "25 Hz", "regular", 11, MUTED, "lm")
-    label(draw, (186, 409), "·", "regular", 11, FAINT, "lm")
-    label(draw, (200, 409), "ok", "regular", 11, AMBER, "lm")
-    label(draw, (width - 58, 409), "wixforlive.json", "regular", 10, FAINT, "rm")
+    section(draw, 44, 392, "ZONES")
+    zones = ["Bass", "Mid", "Air", "Auto", "Auto", "Off", "Auto", "Auto"]
+    for index, zone in enumerate(zones):
+        x = 44 + index * 110
+        active = zone not in ("Auto", "Off")
+        fill = (48, 40, 16) if active else (34, 35, 38)
+        edge = AMBER_DIM if active else EDGE
+        draw.rounded_rectangle((x, 410, x + 100, 442), radius=4, fill=fill, outline=edge, width=1)
+        label(draw, (x + 50, 427), zone, "semibold", 11,
+              AMBER if active else (FAINT if zone == "Off" else MUTED), "mm")
+    label(draw, (44, 450), "bulb 1 to 8  ·  a zone pins one bulb to a band  ·  Auto follows the preset",
+          "regular", 10, FAINT)
+
+    draw.rounded_rectangle((44, 478, width - 44, 516), radius=4, fill=(33, 34, 37), outline=(44, 46, 51), width=1)
+    label(draw, (58, 497), "3 bulbs", "semibold", 11, INK, "lm")
+    label(draw, (120, 497), "·", "regular", 11, FAINT, "lm")
+    label(draw, (134, 497), "3 online", "regular", 11, MUTED, "lm")
+    label(draw, (200, 497), "·", "regular", 11, FAINT, "lm")
+    label(draw, (214, 497), "25 Hz", "regular", 11, MUTED, "lm")
+    label(draw, (266, 497), "·", "regular", 11, FAINT, "lm")
+    label(draw, (280, 497), "ok", "regular", 11, AMBER, "lm")
+    label(draw, (width - 58, 497), "wixforlive.json", "regular", 10, FAINT, "rm")
+
+    label(draw, (44, 532), "6 bands  ·  8 zone slots  ·  4 palettes  ·  discovery and liveness probing",
+          "regular", 10, FAINT)
 
     img.save(HERE / "device.png")
     print(f"wrote {HERE / 'device.png'}")
@@ -299,8 +317,12 @@ def render_patch():
         outline = AMBER_DIM if is_node else EDGE
         draw.rounded_rectangle((x, y, x + w, y + h), radius=3, fill=fill,
                                outline=outline, width=1)
-        shown = text if len(text) <= 34 else text[:31] + "…"
-        chosen = fit(draw, shown, "regular", 10, w - 8, 8)
+        shown = text
+        chosen = fit(draw, shown, "regular", 10, w - 8, 7)
+        if chosen.size <= 7 and draw.textlength(shown, font=chosen) > w - 8:
+            while len(shown) > 4 and draw.textlength(shown + "…", font=chosen) > w - 8:
+                shown = shown[:-1]
+            shown += "…"
         label(draw, (x + 5, y + h / 2), shown, "regular", chosen.size, INK, "lm")
 
     img.save(HERE / "patch.png")

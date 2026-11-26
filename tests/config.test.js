@@ -20,11 +20,11 @@ test('the config path can be overridden', () => {
 test('bulbs are validated, deduped and capped', () => {
   const config = normalize({
     bulbs: [
-      { ip: '192.168.1.5', name: 'Left' },
+      { ip: '192.168.1.5', name: 'Left', mac: 'AA:BB:CC:DD:EE:FF' },
       { ip: '192.168.1.5', name: 'Duplicate' },
       { ip: 'not-an-ip' },
       '192.168.1.6',
-      { ip: '192.168.1.7', name: 'x'.repeat(80) },
+      { ip: '192.168.1.7', name: 'x'.repeat(80), mac: 'nope' },
     ],
   });
   assert.deepEqual(
@@ -32,7 +32,25 @@ test('bulbs are validated, deduped and capped', () => {
     ['192.168.1.5', '192.168.1.6', '192.168.1.7'],
   );
   assert.equal(config.bulbs[0].name, 'Left');
+  assert.equal(config.bulbs[0].mac, 'aa:bb:cc:dd:ee:ff');
+  assert.equal(config.bulbs[1].mac, '');
   assert.equal(config.bulbs[2].name.length, 40);
+});
+
+test('zones are kept only for known band names', () => {
+  const config = normalize({
+    zones: {
+      'aa:bb:cc:dd:ee:ff': 'air',
+      '192.168.1.6': 'mix',
+      '192.168.1.7': 'auto',
+      '192.168.1.8': 'nope',
+      '192.168.1.9': 3,
+    },
+  });
+  assert.deepEqual(config.zones, {
+    'aa:bb:cc:dd:ee:ff': 'air',
+    '192.168.1.6': 'mix',
+  });
 });
 
 test('params are clamped to their ranges', () => {
@@ -41,7 +59,7 @@ test('params are clamped to their ranges', () => {
   });
   assert.equal(config.params.brightness, 100);
   assert.equal(config.params.fade, 20);
-  assert.equal(config.params.palette, 2);
+  assert.equal(config.params.palette, 3);
   assert.equal(config.params.on, 0);
   assert.equal('nope' in config.params, false);
 });
@@ -59,12 +77,19 @@ test('save and load round trip', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wixforlive-'));
   const file = path.join(dir, 'config.json');
   const saved = saveConfig(
-    { bulbs: [{ ip: '192.168.1.5', name: 'Left' }], params: { brightness: 40 } },
+    {
+      bulbs: [{ ip: '192.168.1.5', name: 'Left', mac: 'aa:bb:cc:dd:ee:ff' }],
+      zones: { 'aa:bb:cc:dd:ee:ff': 'air' },
+      params: { brightness: 40 },
+    },
     file,
   );
   assert.equal(saved, file);
   const loaded = loadConfig(file);
-  assert.deepEqual(loaded.bulbs, [{ ip: '192.168.1.5', name: 'Left' }]);
+  assert.deepEqual(loaded.bulbs, [
+    { ip: '192.168.1.5', mac: 'aa:bb:cc:dd:ee:ff', name: 'Left' },
+  ]);
+  assert.deepEqual(loaded.zones, { 'aa:bb:cc:dd:ee:ff': 'air' });
   assert.equal(loaded.params.brightness, 40);
   assert.equal(loaded.params.reaction, 100);
   fs.rmSync(dir, { recursive: true, force: true });

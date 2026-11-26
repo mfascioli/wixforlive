@@ -5,12 +5,25 @@
 // green and blue have in common, so it is sent on both white LEDs instead of
 // being mixed from the three colored ones.
 
-const BANDS = ['bass', 'mid', 'treble'];
-const PALETTE_NAMES = ['spectrum', 'mono', 'amber'];
-const PALETTE_HUES = {
-  spectrum: [12, 190, 285],
-  amber: [38, 38, 38],
+const { BAND_NAMES } = require('./bands');
+
+const PALETTE_NAMES = ['spectrum', 'mono', 'amber', 'duo'];
+
+// Six hues, low to high: warm at the bottom, cyan through the middle, violet at
+// the top. It reads as one gradient across a row of bulbs instead of three
+// unrelated colors.
+const SPECTRUM_HUES = {
+  sub: 8,
+  bass: 28,
+  low: 60,
+  mid: 160,
+  high: 205,
+  air: 285,
 };
+
+// 'duo' takes the hue dial and puts the complement on the top bands, so the
+// low end and the high end pull against each other without a full rainbow.
+const DUO_OFFSETS = [0, 0, 30, 150, 180, 180];
 
 function clamp(value, low, high) {
   const number = Number(value);
@@ -112,15 +125,22 @@ function pilotRgb(info) {
 function bandColor(palette, band, hue = 42) {
   const index = typeof palette === 'number' ? Math.round(palette) : PALETTE_NAMES.indexOf(String(palette));
   const name = PALETTE_NAMES[clamp(index, 0, PALETTE_NAMES.length - 1)];
-  if (name === 'mono') return hsvToRgb(Number(hue) / 360, 1, 1);
-  const hues = PALETTE_HUES[name] || PALETTE_HUES.spectrum;
-  const slot = BANDS.indexOf(band);
-  return hsvToRgb(hues[slot >= 0 ? slot : 0] / 360, 1, 1);
+  const base = ((Number(hue) || 0) % 360 + 360) % 360;
+  if (name === 'mono') return hsvToRgb(base / 360, 1, 1);
+  if (name === 'amber') return hsvToRgb(38 / 360, 1, 1);
+
+  const slot = BAND_NAMES.indexOf(band);
+  const position = slot >= 0 ? slot : 0;
+  if (name === 'duo') {
+    return hsvToRgb(((base + DUO_OFFSETS[position]) % 360) / 360, 1, 1);
+  }
+  const degrees = SPECTRUM_HUES[BAND_NAMES[position]] ?? SPECTRUM_HUES.sub;
+  return hsvToRgb(degrees / 360, 1, 1);
 }
 
 module.exports = {
-  BANDS,
   PALETTE_NAMES,
+  SPECTRUM_HUES,
   clamp,
   clamp8,
   hexToRgb,
